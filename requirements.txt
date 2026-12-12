@@ -1,0 +1,10 @@
+pandas==3.0.5
+pandera==0.36.0
+SQLAlchemy==2.0.41
+psycopg2-binary==2.9.12
+python-dotenv==1.2.3
+kagglehub==1.0.3
+
+# dev / test
+pytest==8.3.5
+ruff==0.16.9

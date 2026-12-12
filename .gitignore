@@ -1,0 +1,19 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Secrets: commit .env.example, never .env
+.env
+
+# Editor / OS
+.vscode/
+.DS_Store
+
+# Raw data and generated outputs (download or rebuild instead of committing)
+data/olist/
+data/landing/
+logs/

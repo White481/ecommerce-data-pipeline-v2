@@ -1,7 +1,7 @@
-.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint dbt-debug dbt-build
+.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint dbt-debug dbt-build airflow-up airflow-down airflow-logs
 
 up:        ## start Postgres in the background
-	docker compose up -d
+	docker compose up -d postgres
 
 down:      ## stop containers (data stays in the pgdata volume)
 	docker compose down
@@ -50,3 +50,12 @@ dbt-debug: ## check dbt can reach the database
 
 dbt-build: ## run all dbt models and tests
 	$(DBT) build --profiles-dir .
+
+airflow-up:   ## build and start Airflow (UI on http://localhost:8080)
+	docker compose up -d --build airflow
+
+airflow-down: ## stop Airflow (Postgres keeps running)
+	docker compose stop airflow
+
+airflow-logs:
+	docker compose logs -f airflow

@@ -15,5 +15,37 @@ services:
       timeout: 5s
       retries: 10
 
+  # Learning setup: `airflow standalone` runs scheduler, API server and
+  # DAG processor in one container. Not how production runs Airflow.
+  airflow:
+    build:
+      context: .
+      dockerfile: airflow/Dockerfile
+    image: ecommerce-v2-airflow:3.4.1
+    container_name: ecommerce_v2_airflow
+    command: standalone
+    env_file: .env
+    environment:
+      # Inside Docker the database is the "postgres" service on 5432,
+      # not localhost:5433 as seen from the Mac.
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      # Airflow keeps its own bookkeeping in a separate "airflow" database
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      # No login screen: fine on your own laptop, never on a shared server
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./ingest:/opt/pipeline/ingest
+      - ./dbt:/opt/pipeline/dbt
+      - ./data:/opt/pipeline/data
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   pgdata:

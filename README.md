@@ -4,7 +4,7 @@ A production-style batch pipeline on the Olist Brazilian E-commerce dataset
 (~100k orders across 9 related tables, 2016-2018): Postgres warehouse,
 idempotent loads, data quality checks, dbt models and Airflow orchestration.
 
-**Status:** Phase 2 (data quality checks with pandera, quarantine, circuit breaker) done. See the roadmap for later phases.
+**Status:** Phase 3 (incremental daily loading with a watermark) done. See the roadmap for later phases.
 
 ## Quick start
 
@@ -23,6 +23,9 @@ make setup       # create the raw.* tables and audit.pipeline_runs (safe to re-r
 make load        # load all 9 CSVs into raw.* (safe to re-run: 2nd run = 0 inserted, 0 updated)
 make runs        # see what each load did
 make rejects     # see quarantined rows and why
+python -m ingest.split_batches                # split orders into one file per day (data/landing/orders/)
+python -m ingest.run --since-last             # load from the watermark up to the last day (safe to re-run)
+python -m ingest.run --date 2017-11-24        # load a single day
 make test lint
 ```
 
@@ -40,6 +43,8 @@ make test lint
 | `ingest/setup_db.py` | Applies `sql/raw_tables.sql` |
 | `ingest/validate.py` | pandera rules per table; splits each file into good and bad rows |
 | `ingest/load_raw.py` | Validate, quarantine bad rows, COPY good rows into a temp stage table, check the grain, upsert, write the audit row |
+| `ingest/split_batches.py` | Splits the orders CSV into one landing file per purchase day |
+| `ingest/run.py` | Incremental loader for orders: one day (`--date`) or catch up from the watermark (`--since-last`) |
 | `tests/` | Unit tests, plus integration tests that run against a throwaway `<db>_test` database |
 
 ## Design notes
@@ -81,6 +86,27 @@ capital letters, ...).
   bad, nothing is loaded, because that usually means the source format changed.
 - **A duplicate key still stops the file:** that means the grain is wrong,
   which is a design problem, not a bad row.
+
+## Incremental loading (Phase 3)
+
+> **Simulated.** Olist is a fixed historical dataset, so no new data arrives.
+> `ingest/split_batches.py` replays it as if the source dropped one file per day.
+
+- **Batches by purchase day.** Orders are split on `order_purchase_timestamp`:
+  it is never empty, known when the order is created, and never changes. Delivery
+  dates are empty for undelivered orders, so they cannot place an order in a batch.
+- **Watermark.** The latest purchase day already loaded:
+  `SELECT max(order_purchase_timestamp)::date FROM raw.orders`. No separate state
+  to keep in sync; an empty table starts from the first day (2016-09-04).
+- **The watermark day is loaded again.** Rows can arrive late for the last
+  loaded day. Re-loading it is safe because the load is an idempotent upsert:
+  rows that did not change are left alone.
+- **Days with no file are skipped, not failed**, so quiet days raise no false alerts.
+- **Verified:** loading all 634 daily files one by one gives the same 99,441
+  orders as the full load, and running it again inserts nothing.
+- **Known limit:** an order only gets updated while its purchase day is re-read.
+  A status that changes weeks later (e.g. `shipped` to `delivered`) is missed.
+  Real sources fix this with an `updated_at` column; Olist has none.
 
 ## Resetting the database
 

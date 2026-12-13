@@ -1,4 +1,4 @@
-.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint
+.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint dbt-debug dbt-build
 
 up:        ## start Postgres in the background
 	docker compose up -d
@@ -41,3 +41,12 @@ test-unit: ## only the tests that need no database
 
 lint:
 	ruff check .
+
+# dbt reads the same .env as Python: export it, then run dbt from dbt/
+DBT = set -a && . ./.env && set +a && cd dbt && dbt
+
+dbt-debug: ## check dbt can reach the database
+	$(DBT) debug --profiles-dir .
+
+dbt-build: ## run all dbt models and tests
+	$(DBT) build --profiles-dir .

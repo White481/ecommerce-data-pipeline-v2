@@ -34,6 +34,10 @@ def ecommerce_daily():
     dbt_build = BashOperator(
         task_id="dbt_build",
         bash_command=f"cd {PIPELINE}/dbt && {VENV_BIN}/dbt build --profiles-dir .",
+        # dbt rebuilds the SAME views for every day. Two at once race on
+        # "create view" and one fails. A backfill runs several days in
+        # parallel, so limit this task to one at a time across all runs.
+        max_active_tis_per_dag=1,
     )
 
     load_orders >> dbt_build

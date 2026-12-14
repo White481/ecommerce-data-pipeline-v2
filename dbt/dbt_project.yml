@@ -1,0 +1,19 @@
+name: olist
+version: "1.0.0"
+profile: olist
+
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: target
+clean-targets: [target, dbt_packages]
+
+models:
+  olist:
+    # staging: cheap views, 1:1 with raw tables (rename, cast, dedupe)
+    staging:
+      +schema: staging
+      +materialized: view
+    # marts: real tables for dashboards (star schema)
+    marts:
+      +schema: marts
+      +materialized: table

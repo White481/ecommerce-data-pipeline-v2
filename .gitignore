@@ -17,3 +17,9 @@ __pycache__/
 data/olist/
 data/landing/
 logs/
+
+# dbt build output
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/.user.yml

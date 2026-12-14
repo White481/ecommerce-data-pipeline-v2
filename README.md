@@ -4,7 +4,7 @@ A production-style batch pipeline on the Olist Brazilian E-commerce dataset
 (~100k orders across 9 related tables, 2016-2018): Postgres warehouse,
 idempotent loads, data quality checks, dbt models and Airflow orchestration.
 
-**Status:** Phase 3 (incremental daily loading with a watermark) done. See the roadmap for later phases.
+**Status:** Phase 5 (Airflow orchestration) done. Phase 4 (dbt) has the staging layer; marts are next. See the roadmap for later phases.
 
 ## Quick start
 
@@ -26,6 +26,8 @@ make rejects     # see quarantined rows and why
 python -m ingest.split_batches                # split orders into one file per day (data/landing/orders/)
 python -m ingest.run --since-last             # load from the watermark up to the last day (safe to re-run)
 python -m ingest.run --date 2017-11-24        # load a single day
+make dbt-build   # build the dbt models and run their tests
+make airflow-up  # Airflow UI on http://localhost:8080 (first start builds the image)
 make test lint
 ```
 
@@ -45,6 +47,9 @@ make test lint
 | `ingest/load_raw.py` | Validate, quarantine bad rows, COPY good rows into a temp stage table, check the grain, upsert, write the audit row |
 | `ingest/split_batches.py` | Splits the orders CSV into one landing file per purchase day |
 | `ingest/run.py` | Incremental loader for orders: one day (`--date`) or catch up from the watermark (`--since-last`) |
+| `dbt/` | dbt project: `stg_orders` (staging view) and its tests; reads the same `.env` |
+| `dags/ecommerce_daily.py` | Airflow DAG: `load_orders >> dbt_build` for one logical date |
+| `airflow/Dockerfile` | Airflow 3.4.1 image with the pipeline in its own virtualenv |
 | `tests/` | Unit tests, plus integration tests that run against a throwaway `<db>_test` database |
 
 ## Design notes
@@ -107,6 +112,54 @@ capital letters, ...).
 - **Known limit:** an order only gets updated while its purchase day is re-read.
   A status that changes weeks later (e.g. `shipped` to `delivered`) is missed.
   Real sources fix this with an `updated_at` column; Olist has none.
+
+## Transform with dbt (Phase 4, in progress)
+
+ELT: raw data is loaded as it arrived, then cleaned inside the database by dbt.
+
+- `staging.stg_orders` is a view, one per raw table: rename, cast, add
+  `is_delivered` and `is_late`. No joins and no business logic at this layer.
+- `is_late` is NULL (unknown) for orders not delivered yet, not `false`.
+- Tests: `order_id` is unique and not null (the grain), `status` is one of the
+  known values, and a custom test for delivered orders with no delivery date.
+  Olist has 8 of those, so the test warns above 0 and fails above 20.
+- Next: marts. Payments must be summed per order before joining to orders:
+  joining first inflates item revenue by 617,471.64 BRL (4.5%).
+
+## Orchestration with Airflow (Phase 5)
+
+Airflow 3.4.1 runs in `standalone` mode beside Postgres. That is a learning
+setup, not how production runs Airflow.
+
+```
+load_orders  >>  dbt_build
+(ingest.run --date {{ ds }})   (dbt build: models + tests)
+```
+
+**Where the state lives.** Nothing in the DAG asks "what is today?":
+
+| State | Where | Used for |
+|---|---|---|
+| Which day a run is for | Airflow logical date `{{ ds }}` | Backfills load the right day, not today |
+| What has been loaded | Watermark in `raw.orders` | `--since-last` catch-up |
+| What each load did | `audit.pipeline_runs`, `audit.rejected_rows` | Answering "what happened on the 24th?" |
+| Which runs passed | Airflow's own `airflow` database | Retry, clear and rerun only what failed |
+
+**Design choices**
+- **`catchup=False`, backfill on purpose.** Unpausing must not start ~770 runs
+  on a laptop. History is filled with `airflow backfill create`.
+- **Retries are safe because every task is idempotent.** Re-running a day
+  upserts the same rows: `inserted 0`.
+- **Idempotent is not the same as safe in parallel.** A backfill ran several
+  days at once and their `dbt build`s raced on `create view stg_orders`; 3 of
+  6 days failed, and their retries collided again. `max_active_tis_per_dag=1`
+  on `dbt_build` runs it one at a time however runs are started.
+- **The pipeline has its own virtualenv in the image**, so its pinned pandas
+  and dbt versions never clash with Airflow's.
+
+**Verified:** a backfill of 2017-11-20 to 11-26 is green. After the dbt fix,
+only the failed `dbt_build` tasks were cleared and re-run; the loads that had
+passed were not repeated. A day with no file ends as skipped, not failed.
 
 ## Resetting the database
 

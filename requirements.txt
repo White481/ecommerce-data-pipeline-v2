@@ -7,6 +7,12 @@ kagglehub==1.0.3
 
 dbt-core==1.12.8
 dbt-postgres==1.11.0
+
+# lakehouse (Phase 7)
+deltalake==1.7.0
+pyarrow==26.0.1
+duckdb==2.0.1
+
 # dev / test
 pytest==8.3.5
 ruff==0.16.9

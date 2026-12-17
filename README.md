@@ -4,7 +4,7 @@ A production-style batch pipeline on the Olist Brazilian E-commerce dataset
 (~100k orders across 9 related tables, 2016-2018): Postgres warehouse,
 idempotent loads, data quality checks, dbt models and Airflow orchestration.
 
-**Status:** Phase 5 (Airflow orchestration) done. Phase 4 (dbt) has the staging layer; marts are next. See the roadmap for later phases.
+**Status:** Phases 0-5 done (load, data quality, incremental, dbt staging and marts, Airflow). CI is next. See the roadmap for later phases.
 
 ## Quick start
 
@@ -47,7 +47,7 @@ make test lint
 | `ingest/load_raw.py` | Validate, quarantine bad rows, COPY good rows into a temp stage table, check the grain, upsert, write the audit row |
 | `ingest/split_batches.py` | Splits the orders CSV into one landing file per purchase day |
 | `ingest/run.py` | Incremental loader for orders: one day (`--date`) or catch up from the watermark (`--since-last`) |
-| `dbt/` | dbt project: `stg_orders` (staging view) and its tests; reads the same `.env` |
+| `dbt/` | dbt project: staging views, marts tables and their tests; reads the same `.env` |
 | `dags/ecommerce_daily.py` | Airflow DAG: `load_orders >> dbt_build` for one logical date |
 | `airflow/Dockerfile` | Airflow 3.4.1 image with the pipeline in its own virtualenv |
 | `tests/` | Unit tests, plus integration tests that run against a throwaway `<db>_test` database |
@@ -113,18 +113,47 @@ capital letters, ...).
   A status that changes weeks later (e.g. `shipped` to `delivered`) is missed.
   Real sources fix this with an `updated_at` column; Olist has none.
 
-## Transform with dbt (Phase 4, in progress)
+## Transform with dbt (Phase 4)
 
 ELT: raw data is loaded as it arrived, then cleaned inside the database by dbt.
 
-- `staging.stg_orders` is a view, one per raw table: rename, cast, add
-  `is_delivered` and `is_late`. No joins and no business logic at this layer.
+- **Staging** is one view per raw table (7 so far): rename and cast, plus the
+  `is_delivered` and `is_late` flags on orders. No joins at this layer.
 - `is_late` is NULL (unknown) for orders not delivered yet, not `false`.
 - Tests: `order_id` is unique and not null (the grain), `status` is one of the
   known values, and a custom test for delivered orders with no delivery date.
   Olist has 8 of those, so the test warns above 0 and fails above 20.
-- Next: marts. Payments must be summed per order before joining to orders:
-  joining first inflates item revenue by 617,471.64 BRL (4.5%).
+
+```mermaid
+flowchart LR
+  so[stg_orders] --> f[fct_orders]
+  si[stg_order_items] --> f
+  sp[stg_order_payments] --> f
+  sc[stg_customers] --> f
+  sc --> dc[dim_customers]
+  so --> dc
+  spr[stg_products] --> dp[dim_products]
+  st[stg_product_categories] --> dp
+  ss[stg_sellers] --> ds[dim_sellers]
+```
+
+| Mart | One row = | Rows |
+|---|---|---|
+| `fct_orders` | one order | 99,441 |
+| `dim_customers` | one real person (`customer_unique_id`) | 96,096 |
+| `dim_products` | one product, category in English | 32,951 |
+| `dim_sellers` | one seller | 3,095 |
+
+**Design choices**
+- **Sum per order first, then join.** Joining items to payments directly
+  inflates item revenue by 617,471.64 BRL (4.5%), with no error.
+- **`LEFT JOIN` from orders.** 775 orders have no items and would vanish from
+  an inner join.
+- **Unknown is NULL, nothing is 0.** The one order with no payment row has
+  `paid = NULL`; orders with no items have `items_value = 0`.
+- **Customers keep the address of their most recent order.**
+- **Reconciliation test:** order count, item value, freight and payments in
+  `fct_orders` must equal the raw tables exactly, or the build fails.
 
 ## Orchestration with Airflow (Phase 5)
 

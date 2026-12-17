@@ -1,4 +1,4 @@
-.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint dbt-debug dbt-build airflow-up airflow-down airflow-logs bronze
+.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint dbt-debug dbt-build airflow-up airflow-down airflow-logs lake
 
 up:        ## start Postgres in the background
 	docker compose up -d postgres
@@ -60,5 +60,6 @@ airflow-down: ## stop Airflow (Postgres keeps running)
 airflow-logs:
 	docker compose logs -f airflow
 
-bronze:    ## load every daily landing file into the bronze Delta table
+lake:      ## landing -> bronze -> silver (Delta), then compare silver with Postgres
 	python -m ingest.lake --all
+	python -m ingest.reconcile_lake

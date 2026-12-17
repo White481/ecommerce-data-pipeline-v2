@@ -1,4 +1,4 @@
-.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint dbt-debug dbt-build airflow-up airflow-down airflow-logs lake
+.PHONY: up down ps logs psql download check-db setup load runs rejects test test-unit lint dbt-debug dbt-build airflow-up airflow-down airflow-logs lake lake-vacuum
 
 up:        ## start Postgres in the background
 	docker compose up -d postgres
@@ -63,3 +63,6 @@ airflow-logs:
 lake:      ## landing -> bronze -> silver (Delta), then compare silver with Postgres
 	python -m ingest.lake --all
 	python -m ingest.reconcile_lake
+
+lake-vacuum: ## delete Delta files unused for 7 days (limits time travel to 7 days)
+	python -m ingest.lake --vacuum

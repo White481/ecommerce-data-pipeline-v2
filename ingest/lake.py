@@ -2,9 +2,11 @@
 
   python -m ingest.lake --date 2017-11-24   landing -> bronze -> silver for one day
   python -m ingest.lake --all               the same for every landing file
+  python -m ingest.lake --vacuum            delete old files no version needs after 7 days
 
 Bronze keeps each file exactly as it arrived: every value is text, nothing is
 cleaned or rejected. One landing file = one partition = one Delta commit.
+A NEW column in a file is added to bronze; a MISSING column stops the file.
 
 Silver holds one typed row per order. Rows must pass the same pandera rules as
 the Postgres load; bad rows go to a quarantine table with the reason.
@@ -22,7 +24,6 @@ from deltalake import DeltaTable, write_deltalake
 from ingest.load_raw import (
     MAX_REJECT_RATE,
     LoadError,
-    check_header,
     read_csv_as_text,
     read_header,
     reject_rate,
@@ -59,25 +60,42 @@ QUARANTINE_SCHEMA = pa.schema(
 )
 
 
+def new_columns(header: list[str]) -> list[str]:
+    """Columns the source added. Fails if an expected column is missing or a name is unusable."""
+    missing = [c for c in SPEC.columns if c not in header]
+    extra = [c for c in header if c not in SPEC.columns]
+    reserved = [c for c in extra if c in SCHEMA.names or not c.strip()]
+    if missing or reserved or len(set(header)) != len(header):
+        raise LoadError(
+            f"cannot load header {header}: missing={missing} reserved or empty={reserved} "
+            f"duplicates={len(header) - len(set(header))}"
+        )
+    return extra
+
+
 def load_bronze_day(day: date, landing: Path = LANDING, bronze: Path = BRONZE) -> int | None:
     """Replace one day's partition. Returns rows written, or None if there is no file."""
     path = landing / f"{day.isoformat()}.csv"
     if not path.exists():
         return None
-    check_header(SPEC, read_header(path))
+    extra = new_columns(read_header(path))
+    if extra:
+        print(f"{day}  NEW COLUMNS {extra}: kept in bronze, not used by silver")
     df = read_csv_as_text(path)
 
-    columns = {c: df[c].tolist() for c in SPEC.columns}
+    columns = {c: df[c].tolist() for c in [*SPEC.columns, *extra]}
     columns["batch_date"] = [day] * len(df)
     columns["_source_file"] = [path.name] * len(df)
     columns["_loaded_at"] = [datetime.now(UTC)] * len(df)
+    schema = pa.schema([*SCHEMA, *(pa.field(c, pa.string()) for c in extra)])
 
     # Replace the day instead of appending: Airflow retries, and an append
     # would store the same orders twice. Other days are not touched.
     write_deltalake(
         bronze,
-        pa.table(columns, schema=SCHEMA),
+        pa.table(columns, schema=schema),
         mode="overwrite",
+        schema_mode="merge",  # add new columns; older rows read as NULL
         predicate=f"batch_date = '{day.isoformat()}'",
         partition_by=["batch_date"],
     )
@@ -137,6 +155,15 @@ def merge_silver(
     }
 
 
+def vacuum(*paths: Path) -> dict[str, int]:
+    """Delete files that no version from the last 7 days uses. Older time travel stops working."""
+    return {
+        str(p): len(DeltaTable(p).vacuum(dry_run=False))
+        for p in paths
+        if DeltaTable.is_deltatable(str(p))
+    }
+
+
 def _save_quarantine(
     df: pd.DataFrame, bad: dict[int, str], day: date | None, quarantine: Path
 ) -> None:
@@ -157,7 +184,13 @@ def main(argv: list[str] | None = None) -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--date", type=date.fromisoformat)
     group.add_argument("--all", action="store_true")
+    group.add_argument("--vacuum", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.vacuum:
+        for path, deleted in vacuum(BRONZE, SILVER, QUARANTINE).items():
+            print(f"{path}: {deleted:,} old files deleted")
+        return 0
 
     if args.date:
         rows = load_bronze_day(args.date)

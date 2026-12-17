@@ -6,7 +6,7 @@ A production-style batch pipeline on the Olist Brazilian E-commerce dataset
 (~100k orders across 9 related tables, 2016-2018): Postgres warehouse,
 idempotent loads, data quality checks, dbt models and Airflow orchestration.
 
-**Status:** Phases 0-5 done (load, data quality, incremental, dbt staging and marts, Airflow), plus CI (Phase 6). See the roadmap for later phases.
+**Status:** Phases 0-5 done (load, data quality, incremental, dbt staging and marts, Airflow), CI (Phase 6) and a local Delta Lake (Phase 7). See the roadmap for later phases.
 
 ## Quick start
 
@@ -29,6 +29,7 @@ python -m ingest.split_batches                # split orders into one file per d
 python -m ingest.run --since-last             # load from the watermark up to the last day (safe to re-run)
 python -m ingest.run --date 2017-11-24        # load a single day
 make dbt-build   # build the dbt models and run their tests
+make lake        # build the Delta Lake tables and compare them with Postgres (needs split_batches and load)
 make airflow-up  # Airflow UI on http://localhost:8080 (first start builds the image)
 make test lint
 ```
@@ -49,6 +50,8 @@ make test lint
 | `ingest/load_raw.py` | Validate, quarantine bad rows, COPY good rows into a temp stage table, check the grain, upsert, write the audit row |
 | `ingest/split_batches.py` | Splits the orders CSV into one landing file per purchase day |
 | `ingest/run.py` | Incremental loader for orders: one day (`--date`) or catch up from the watermark (`--since-last`) |
+| `ingest/lake.py` | Delta Lake: landing files to bronze to silver, plus vacuum |
+| `ingest/reconcile_lake.py` | Compares silver with `raw.orders` value by value, using DuckDB |
 | `dbt/` | dbt project: staging views, marts tables and their tests; reads the same `.env` |
 | `dags/ecommerce_daily.py` | Airflow DAG: `load_orders >> dbt_build` for one logical date |
 | `airflow/Dockerfile` | Airflow 3.4.1 image with the pipeline in its own virtualenv |
@@ -204,6 +207,40 @@ Airflow image) and 3.14 (local development), against a throwaway Postgres:
   with two payments, one with no items, one person with two `customer_id`s.
 - **No database means failure, not skip.** Integration tests skip on a laptop
   when Postgres is off; in CI that would look like a pass.
+
+## Lakehouse with Delta Lake (Phase 7)
+
+The same orders, stored as files in `data/lake/` instead of a database. Only
+`orders` is here, because it is the only table split into daily files.
+
+```
+landing CSV  ->  bronze (text, as it arrived)  ->  silver (typed, one row per order)
+                                               ->  quarantine (bad rows + reason)
+```
+
+**Design choices**
+- **Bronze replaces a whole day instead of appending.** Airflow retries, and
+  appending 2017-11-24 twice stored its 1,176 orders twice.
+- **Silver is a `MERGE` on `order_id` that never deletes.** If a re-sent file is
+  missing an order, bronze follows the file but silver keeps the order, the same
+  as the Postgres upsert.
+- **Same rules, one place.** Silver reuses the pandera rules and the 5% circuit
+  breaker from Phase 2.
+- **New source column: kept in bronze, not used by silver.** No data is lost and
+  the table people query does not change by surprise. A missing column still stops
+  the file. The Postgres load is stricter and stops on both.
+- **Vacuum keeps 7 days.** Every reload leaves the old files behind for time
+  travel; `make lake-vacuum` deletes those unused for 7 days.
+
+**Known trade-off: small files.** One partition per day means 634 files of about
+20 KB. Compaction cannot help, because it never merges across partitions. At this
+size it is fine; with more history, partition by month. Silver is not partitioned
+and is a single file.
+
+**Verified:** silver equals `raw.orders` in every column of all 99,441 rows.
+Re-running a day changes nothing. After one silver value was changed by hand, the
+comparison failed even though the row counts matched, and re-running the day
+repaired it.
 
 ## Resetting the database
 

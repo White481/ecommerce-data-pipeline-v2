@@ -69,6 +69,27 @@ def test_missing_file_is_skipped(dirs):
     assert not bronze.exists()
 
 
+def test_new_column_is_kept_in_bronze_and_older_days_read_as_null(dirs):
+    landing, bronze = dirs
+    write_csv(landing / f"{DAY}.csv", SPEC.columns, [O1])
+    load_bronze_day(DAY, landing, bronze)
+    write_csv(landing / f"{OTHER_DAY}.csv", [*SPEC.columns, "coupon_code"], [[*O2, "SAVE10"]])
+    load_bronze_day(OTHER_DAY, landing, bronze)
+    assert [r["coupon_code"] for r in rows(bronze)] == [None, "SAVE10"]
+
+    load_bronze_day(DAY, landing, bronze)  # an old-format file still loads afterwards
+    assert [r["coupon_code"] for r in rows(bronze)] == [None, "SAVE10"]
+
+
+@pytest.mark.parametrize("extra", ["batch_date", "order_id", ""])
+def test_unusable_extra_column_is_an_error(dirs, extra):
+    landing, bronze = dirs
+    write_csv(landing / f"{DAY}.csv", [*SPEC.columns, extra], [[*O1, "x"]])
+    with pytest.raises(LoadError):
+        load_bronze_day(DAY, landing, bronze)
+    assert not bronze.exists()
+
+
 def test_wrong_header_writes_nothing(dirs):
     landing, bronze = dirs
     write_csv(landing / f"{DAY}.csv", ["wrong", *SPEC.columns[1:]], [O1])
@@ -86,8 +107,8 @@ def run_day(tmp_path):
     landing.mkdir()
     bronze, silver, quarantine = (tmp_path / n for n in ("bronze", "silver", "quarantine"))
 
-    def run(day, orders):
-        write_csv(landing / f"{day}.csv", SPEC.columns, orders)
+    def run(day, orders, header=SPEC.columns):
+        write_csv(landing / f"{day}.csv", header, orders)
         load_bronze_day(day, landing, bronze)
         return merge_silver(day, bronze, silver, quarantine)
 
@@ -108,6 +129,12 @@ def test_silver_is_typed_and_empty_becomes_null(run_day):
     [row] = rows(run_day.silver)
     assert row["order_purchase_timestamp"] == datetime.fromisoformat("2018-08-08 08:38:49")
     assert row["order_delivered_customer_date"] is None
+
+
+def test_new_source_column_does_not_reach_silver(run_day):
+    stats = run_day(DAY, [[*O1, "SAVE10"]], header=[*SPEC.columns, "coupon_code"])
+    assert stats["inserted"] == 1
+    assert "coupon_code" not in rows(run_day.silver)[0]
 
 
 def test_merging_a_day_twice_changes_nothing(run_day):

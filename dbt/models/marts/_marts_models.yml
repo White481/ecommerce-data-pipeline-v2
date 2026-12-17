@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: One row per order, with item and payment totals.
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]     # the grain: fails if a join adds rows
+      - name: customer_unique_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_unique_id
+
+  - name: dim_customers
+    description: One row per real person, with their most recent address.
+    columns:
+      - name: customer_unique_id
+        data_tests: [unique, not_null]
+
+  - name: dim_products
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+      - name: category
+        data_tests: [not_null]
+
+  - name: dim_sellers
+    columns:
+      - name: seller_id
+        data_tests: [unique, not_null]

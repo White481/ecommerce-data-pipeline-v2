@@ -1,10 +1,12 @@
 # E-commerce Data Pipeline
 
+[![CI](https://github.com/White481/ecommerce-data-pipeline-v2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/White481/ecommerce-data-pipeline-v2/actions/workflows/ci.yml)
+
 A production-style batch pipeline on the Olist Brazilian E-commerce dataset
 (~100k orders across 9 related tables, 2016-2018): Postgres warehouse,
 idempotent loads, data quality checks, dbt models and Airflow orchestration.
 
-**Status:** Phases 0-5 done (load, data quality, incremental, dbt staging and marts, Airflow). CI is next. See the roadmap for later phases.
+**Status:** Phases 0-5 done (load, data quality, incremental, dbt staging and marts, Airflow), plus CI (Phase 6). See the roadmap for later phases.
 
 ## Quick start
 
@@ -189,6 +191,19 @@ load_orders  >>  dbt_build
 **Verified:** a backfill of 2017-11-20 to 11-26 is green. After the dbt fix,
 only the failed `dbt_build` tasks were cleared and re-run; the loads that had
 passed were not repeated. A day with no file ends as skipped, not failed.
+
+## Continuous integration (Phase 6)
+
+GitHub Actions runs on every pull request and on `main`, with Python 3.12 (the
+Airflow image) and 3.14 (local development), against a throwaway Postgres:
+
+`ruff` → all tests → load sample rows with the real loader → `dbt build`
+
+- **Sample rows, not Olist.** The dataset needs a Kaggle token, so CI uses a few
+  rows per table (`tests/sample_data.py`) that include the awkward cases: an order
+  with two payments, one with no items, one person with two `customer_id`s.
+- **No database means failure, not skip.** Integration tests skip on a laptop
+  when Postgres is off; in CI that would look like a pass.
 
 ## Resetting the database
 

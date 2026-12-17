@@ -3,9 +3,11 @@
 Integration tests (marked `integration`) need the Docker Postgres from `make up`.
 They never touch your real database: they create a separate one called
 <POSTGRES_DB>_test, and skip cleanly if Postgres is not running.
+In CI they fail instead: a skipped test there would look like a passing one.
 """
 
 import csv
+import os
 from pathlib import Path
 
 import pytest
@@ -17,12 +19,18 @@ from ingest.setup_db import apply_schema
 from ingest.tables import TABLES
 
 
+def _no_database(reason: str):
+    if os.getenv("CI"):  # GitHub Actions sets CI=true
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 @pytest.fixture(scope="session")
 def test_engine():
     try:
         base_url = db.build_url()
     except RuntimeError as exc:
-        pytest.skip(f"no database settings: {exc}")
+        _no_database(f"no database settings: {exc}")
 
     test_db = f"{base_url.database}_test"
     admin = create_engine(base_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
@@ -31,7 +39,7 @@ def test_engine():
             conn.execute(text(f'DROP DATABASE IF EXISTS "{test_db}" WITH (FORCE)'))
             conn.execute(text(f'CREATE DATABASE "{test_db}"'))
     except OperationalError:
-        pytest.skip("Postgres is not reachable. Start it with `make up`.")
+        _no_database("Postgres is not reachable. Start it with `make up`.")
 
     engine = create_engine(base_url.set(database=test_db))
     apply_schema(engine)

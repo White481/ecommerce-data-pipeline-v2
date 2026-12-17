@@ -1,4 +1,14 @@
-"""Small but realistic Olist rows, shared by the unit and integration tests."""
+"""Small but realistic Olist rows, shared by the unit and integration tests.
+
+`python -m tests.sample_data DIR` writes them as the 9 Olist CSV files, so CI
+can run the whole pipeline without the Kaggle dataset.
+"""
+
+import csv
+import sys
+from pathlib import Path
+
+from ingest.tables import TABLES
 
 # Includes the awkward cases found in the real data
 ROWS = {
@@ -49,3 +59,16 @@ ROWS = {
         ["75265", "-16.744", "-48.514", "sao luis", "MA"],
     ],
 }
+
+
+def write_all(directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for spec in TABLES:
+        with (directory / spec.file).open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(spec.columns)
+            writer.writerows(ROWS[spec.name])
+
+
+if __name__ == "__main__":
+    write_all(Path(sys.argv[1]))

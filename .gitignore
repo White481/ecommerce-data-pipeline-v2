@@ -16,6 +16,7 @@ __pycache__/
 # Raw data and generated outputs (download or rebuild instead of committing)
 data/olist/
 data/landing/
+data/lake/
 logs/
 
 # dbt build output

@@ -14,3 +14,43 @@ models:
               arguments:
                 values: [delivered, shipped, canceled, unavailable,
                          invoiced, processing, created, approved]
+  - name: stg_order_items
+    description: One row per item line in an order.
+    columns:
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_orders')
+                field: order_id
+      - name: price
+        data_tests: [not_null]
+
+  - name: stg_order_payments
+    description: One row per payment of an order. Several rows per order are normal.
+    columns:
+      - name: order_id
+        data_tests: [not_null]
+      - name: amount
+        data_tests: [not_null]
+
+  - name: stg_customers
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+
+  - name: stg_products
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+
+  - name: stg_product_categories
+    columns:
+      - name: category_pt
+        data_tests: [unique, not_null]
+
+  - name: stg_sellers
+    columns:
+      - name: seller_id
+        data_tests: [unique, not_null]
